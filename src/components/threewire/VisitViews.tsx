@@ -1,0 +1,420 @@
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState, type FormEvent } from "react";
+import {
+  allVisits, createVisit, deleteVisitPhoto, deleteVisits, inspectorNames, listVisits, PAGE_SIZE, searchMachines, updateVisits, uploadVisitPhoto,
+  visitPhotos, type MachineRow, type Photo, type QueueKind, type VisitFilters, type VisitRow,
+} from "@/lib/db";
+import { categoryLabel, type VisitCategory } from "@/lib/nav";
+import { can } from "@/lib/permissions";
+import { EmptyRow, errorText, ExportButtons, LoadingRow, Modal, Pagination, statusBadge, useAccount, useDebounced, useToast } from "./ui";
+
+const today = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+
+// ------------------------------------------------------------ photos on a visit
+export function PhotoStrip({ visitId, canUpload, canDelete, onChanged }: { visitId: number; canUpload: boolean; canDelete: boolean; onChanged?: () => void }) {
+  const account = useAccount();
+  const toast = useToast();
+  const qc = useQueryClient();
+  const photos = useQuery({ queryKey: ["visit-photos", visitId], queryFn: () => visitPhotos(visitId) });
+  const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState<Photo | null>(null);
+
+  const refresh = async () => {
+    await qc.invalidateQueries({ queryKey: ["visit-photos", visitId] });
+    await qc.invalidateQueries({ queryKey: ["photo-visits"] });
+    onChanged?.();
+  };
+
+  const upload = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setBusy(true);
+    try {
+      for (const file of Array.from(files)) await uploadVisitPhoto(visitId, file, account.userId);
+      toast(`Uploaded ${files.length} photo${files.length > 1 ? "s" : ""}`);
+      await refresh();
+    } catch (e) {
+      toast(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async (p: Photo) => {
+    if (!window.confirm("Delete this photo?")) return;
+    try {
+      await deleteVisitPhoto(p);
+      await refresh();
+    } catch (e) {
+      toast(errorText(e));
+    }
+  };
+
+  const list = photos.data ?? [];
+  return (
+    <div>
+      {photos.isPending ? <div className="row-loading">Loading photos…</div> : list.length === 0 ? (
+        <p className="table-meta" style={{ margin: "0 0 10px" }}>No photos on this visit yet.</p>
+      ) : (
+        <div className="photo-grid" style={{ marginBottom: 10 }}>
+          {list.map((p, i) => (
+            <div key={p.id} style={{ position: "relative" }}>
+              <button type="button" className="photo-thumb" style={{ width: "100%" }} onClick={() => setOpen(p)} aria-label={`Open photo ${i + 1}`}>
+                <img src={p.url} alt={`Visit photo ${i + 1}`} loading="lazy" />
+              </button>
+              {canDelete ? <button type="button" className="photo-remove" aria-label={`Delete photo ${i + 1}`} onClick={() => void remove(p)}>×</button> : null}
+            </div>
+          ))}
+        </div>
+      )}
+      {canUpload ? (
+        <label className="btn btn-secondary btn-sm" style={{ cursor: "pointer" }}>
+          {busy ? "Uploading…" : "Add Photos"}
+          <input type="file" accept="image/*" multiple hidden disabled={busy} onChange={(e) => { void upload(e.target.files); e.target.value = ""; }} />
+        </label>
+      ) : null}
+      {open ? (
+        <Modal title="Visit Photo" wide onClose={() => setOpen(null)}>
+          <img className="lightbox-img" src={open.url} alt="Visit photo enlarged" />
+        </Modal>
+      ) : null}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------ create visit
+export function CreateVisitView({ category }: { category: VisitCategory }) {
+  const label = categoryLabel(category);
+  const account = useAccount();
+  const toast = useToast();
+  const qc = useQueryClient();
+  const canCreate = can(account.role, "create_visits");
+  const canUpdate = can(account.role, "update_visits");
+  const canDelete = can(account.role, "delete_records");
+
+  const [visitType, setVisitType] = useState(label);
+  const [date, setDate] = useState(today);
+  const [inspector, setInspector] = useState("");
+  const [term, setTerm] = useState("");
+  const [machine, setMachine] = useState<MachineRow | null>(null);
+  const [page, setPage] = useState(1);
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const debouncedTerm = useDebounced(term);
+
+  useEffect(() => {
+    setVisitType(label);
+    setPage(1);
+    setSelected(new Set());
+  }, [label]);
+
+  const options = useQuery({ queryKey: ["machine-search", debouncedTerm], queryFn: () => searchMachines(debouncedTerm), enabled: canCreate });
+  const inspectors = useQuery({ queryKey: ["inspectors"], queryFn: inspectorNames, enabled: canCreate });
+  const visits = useQuery({ queryKey: ["visits", "created", category, page], queryFn: () => listVisits("created", category, page), placeholderData: keepPreviousData });
+  const rows = visits.data?.rows ?? [];
+  const total = visits.data?.total ?? 0;
+  const chosen = machine ?? options.data?.[0] ?? null;
+
+  const act = async (fn: () => Promise<unknown>, message: string) => {
+    try {
+      await fn();
+      toast(message);
+      setSelected(new Set());
+      await qc.invalidateQueries();
+    } catch (e) {
+      toast(errorText(e));
+    }
+  };
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!chosen) return toast("Choose a machine first");
+    if (!inspector.trim()) return toast("Enter the inspector name");
+    try {
+      const id = await createVisit({ category, visitType, date, machine: chosen, inspector: inspector.trim(), userId: account.userId, userName: account.username });
+      toast(`Created visit V-${id}`);
+      setPage(1);
+      await qc.invalidateQueries();
+    } catch (err) {
+      toast(errorText(err));
+    }
+  };
+
+  const ids = [...selected];
+  const allChecked = rows.length > 0 && rows.every((v) => selected.has(v.id));
+
+  return (
+    <div className="stack-layout">
+      {canCreate ? (
+        <section className="surface-card">
+          <div className="card-head">
+            <div>
+              <h2 className="card-title">Create Visit - {label}</h2>
+              <p className="card-subtitle">Schedule an inspector visit and dispatch terminal checklist</p>
+            </div>
+          </div>
+          <form onSubmit={submit}>
+            <div className="form-grid">
+              <div className="field">
+                <label className="field-label" htmlFor="cvType">Visit Type</label>
+                <select id="cvType" className="control" value={visitType} onChange={(e) => setVisitType(e.target.value)}>
+                  <option value={label}>{label} (Routine)</option>
+                  <option value={`Urgent ${label}`}>Urgent {label}</option>
+                </select>
+              </div>
+              <div className="field">
+                <label className="field-label" htmlFor="cvDate">Visit Date</label>
+                <input id="cvDate" className="control" type="date" required value={date} onChange={(e) => setDate(e.target.value)} />
+              </div>
+              <div className="field">
+                <label className="field-label" htmlFor="cvInspector">Inspector</label>
+                <input id="cvInspector" className="control" type="text" list="inspectorList" placeholder="Inspector name" required value={inspector} onChange={(e) => setInspector(e.target.value)} />
+                <datalist id="inspectorList">{(inspectors.data ?? []).map((n) => <option key={n} value={n} />)}</datalist>
+              </div>
+              <div className="field">
+                <label className="field-label" htmlFor="cvSearch">Find Machine</label>
+                <input id="cvSearch" className="control" type="search" placeholder="Type a serial or machine name..." value={term} onChange={(e) => { setTerm(e.target.value); setMachine(null); }} />
+              </div>
+              <div className="field span-2">
+                <label className="field-label" htmlFor="cvSerial">Machine Serial</label>
+                <select id="cvSerial" className="control" value={chosen?.id ?? ""} onChange={(e) => setMachine(options.data?.find((m) => m.id === Number(e.target.value)) ?? null)}>
+                  {(options.data ?? []).length === 0 ? <option value="">No machine matches</option> : null}
+                  {(options.data ?? []).map((m) => <option key={m.id} value={m.id}>{m.serial} — {m.name}</option>)}
+                </select>
+              </div>
+            </div>
+            <div className="form-footer">
+              <span className="table-meta">
+                {chosen ? <>Client: <strong>{chosen.client}</strong> • Location: <strong>{chosen.location}</strong> • </> : null}
+                Verification code is generated automatically
+              </span>
+              <div className="btn-row">
+                <button type="submit" className="btn btn-primary">Create Visit</button>
+              </div>
+            </div>
+          </form>
+        </section>
+      ) : null}
+
+      <section className="surface-card">
+        <div className="table-toolbar">
+          <ExportButtons
+            getSheet={async () => ({
+              title: `Visits - ${label}`,
+              headers: ["Visit ID", "Visit Date", "Machine Serial", "Machine Name", "Location", "Inspector", "Status", "User"],
+              rows: (await allVisits("created", category)).map((v) => [v.visitId, v.date, v.serial, v.machine, v.location, v.inspector, v.status, v.user]),
+            })}
+          />
+          <div className="table-meta"><strong className="tabular-nums">{total.toLocaleString("en-US")}</strong> {label.toLowerCase()} visits</div>
+        </div>
+        <div className="table-scroll">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th style={{ width: 36 }}>
+                  <input type="checkbox" aria-label="Select all visits" checked={allChecked} onChange={(e) => setSelected(e.target.checked ? new Set(rows.map((v) => v.id)) : new Set())} />
+                </th>
+                <th>Visit ID</th><th>Visit Date</th><th>Machine Serial</th><th>Machine Name</th><th>Location Name</th><th>Inspector Name</th><th>Status</th><th>User Name</th><th>Start Visit</th>
+              </tr>
+            </thead>
+            <tbody>
+              {visits.isPending ? <LoadingRow colSpan={10} /> : rows.length === 0 ? (
+                <EmptyRow colSpan={10} title="No visits yet" text={`No ${label.toLowerCase()} visits have been created.`} />
+              ) : rows.map((v) => (
+                <tr key={v.id}>
+                  <td>
+                    <input type="checkbox" aria-label={`Select ${v.visitId}`} checked={selected.has(v.id)} onChange={(e) => {
+                      const next = new Set(selected);
+                      if (e.target.checked) next.add(v.id); else next.delete(v.id);
+                      setSelected(next);
+                    }} />
+                  </td>
+                  <td><span className="mono-code">{v.visitId}</span></td>
+                  <td className="tabular-nums">{v.date}</td>
+                  <td><span className="mono-code">{v.serial}</span></td>
+                  <td dir="auto" style={{ fontWeight: 600 }}>{v.machine}</td>
+                  <td>{v.location}</td>
+                  <td>{v.inspector}</td>
+                  <td><span className={`badge ${statusBadge(v.status)}`}>{v.status}</span></td>
+                  <td>{v.user}</td>
+                  <td>
+                    {canUpdate && v.status === "Scheduled" ? (
+                      <button type="button" className="row-action-btn primary" onClick={() => void act(() => updateVisits([v.id], { status: "In Progress" }), `Started visit ${v.visitId}`)}>Start Visit</button>
+                    ) : <span className="table-meta">—</span>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <div className="table-footer">
+          <div className="btn-row">
+            {canUpdate ? (
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => ids.length ? void act(() => updateVisits(ids, { confirmed: true }), "Updated selected visits to Completed") : toast("Select at least one visit row first")}>Update Selected Rows</button>
+            ) : null}
+            {canDelete ? (
+              <button type="button" className="btn btn-danger-outline btn-sm" onClick={() => {
+                if (!ids.length) return toast("Select at least one visit row first");
+                if (window.confirm(`Delete ${ids.length} selected visit(s)?`)) void act(() => deleteVisits(ids), "Deleted selected visits");
+              }}>Delete Selected Rows</button>
+            ) : null}
+          </div>
+          <Pagination page={page} total={total} size={PAGE_SIZE} onPage={setPage} />
+        </div>
+      </section>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------ queues (confirm / control / follow up)
+const QUEUE_TEXT: Record<Exclude<QueueKind, "created">, { action: string; subtitle: string; empty: string }> = {
+  confirm: { action: "Confirm Visit", subtitle: "Scheduled and in-progress visits waiting for confirmation and photos", empty: "Every visit in this queue has been confirmed." },
+  control: { action: "Verify", subtitle: "Confirmed visits waiting for control verification", empty: "Every confirmed visit has been verified." },
+  pending: { action: "Remove Pending", subtitle: "Visits put on hold; remove pending to send them back to the schedule", empty: "No visits are pending." },
+  followup: { action: "Update Follow-Up", subtitle: "Visits that are not completed yet; add a follow-up comment", empty: "No visits need follow-up." },
+  comments: { action: "Update Follow-Up", subtitle: "Visits that carry a follow-up comment", empty: "No follow-up comments have been written." },
+};
+
+const QUEUE_FILTERS: (keyof VisitFilters | null)[] = ["visitId", null, "date", "client", "location", "serial", null, "inspector", null];
+const FILTER_HINT: Record<keyof VisitFilters, string> = { visitId: "ID...", date: "YYYY-MM-DD", client: "Client...", location: "Location...", serial: "Serial...", inspector: "Inspector..." };
+
+export function QueueView({ title, kind, category }: { title: string; kind: Exclude<QueueKind, "created">; category: VisitCategory | null }) {
+  const account = useAccount();
+  const toast = useToast();
+  const qc = useQueryClient();
+  const canUpdate = can(account.role, "update_visits");
+  const text = QUEUE_TEXT[kind];
+  const [filters, setFilters] = useState<VisitFilters>({});
+  const [page, setPage] = useState(1);
+  const [confirming, setConfirming] = useState<VisitRow | null>(null);
+  const [commenting, setCommenting] = useState<VisitRow | null>(null);
+  const [comment, setComment] = useState("");
+  const debounced = useDebounced(filters);
+
+  useEffect(() => {
+    setFilters({});
+    setPage(1);
+  }, [kind, category]);
+  useEffect(() => setPage(1), [debounced]);
+
+  const visits = useQuery({ queryKey: ["visits", kind, category, page, debounced], queryFn: () => listVisits(kind, category, page, debounced), placeholderData: keepPreviousData });
+  const rows = visits.data?.rows ?? [];
+  const total = visits.data?.total ?? 0;
+  const showComment = kind === "followup" || kind === "comments";
+  const cols = showComment ? 11 : 10;
+
+  const act = async (fn: () => Promise<unknown>, message: string) => {
+    try {
+      await fn();
+      toast(message);
+      await qc.invalidateQueries();
+    } catch (e) {
+      toast(errorText(e));
+    }
+  };
+
+  const onAction = (v: VisitRow) => {
+    if (kind === "confirm") return setConfirming(v);
+    if (kind === "control") return void act(() => updateVisits([v.id], { verified: true }), `Verified ${v.visitId}`);
+    if (kind === "pending") return void act(() => updateVisits([v.id], { status: "Scheduled" }), `Removed pending: ${v.visitId}`);
+    setComment(v.comment);
+    setCommenting(v);
+  };
+
+  return (
+    <div className="stack-layout">
+      <section className="surface-card">
+        <div className="card-head">
+          <div>
+            <h2 className="card-title">{title}</h2>
+            <p className="card-subtitle">{text.subtitle}</p>
+          </div>
+          <span className="table-meta"><strong className="tabular-nums">{total.toLocaleString("en-US")}</strong> visits</span>
+        </div>
+        <div className="table-scroll">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Visit ID</th><th>Visit Type</th><th>Visit Date</th><th>Client Name</th><th>Location Name</th><th>Machine Serial</th><th>Machine Name</th><th>Inspector Name</th><th>Verification Code</th>
+                {showComment ? <th>Follow-Up Comment</th> : null}
+                <th>Action</th>
+              </tr>
+              <tr className="filter-row">
+                {QUEUE_FILTERS.map((key, i) => (
+                  <th key={i}>
+                    {key ? <input className="col-filter-input" aria-label={`Filter by ${key}`} placeholder={FILTER_HINT[key]} value={filters[key] ?? ""} onChange={(e) => setFilters({ ...filters, [key]: e.target.value })} /> : null}
+                  </th>
+                ))}
+                {showComment ? <th /> : null}
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {visits.isPending ? <LoadingRow colSpan={cols} /> : rows.length === 0 ? (
+                <EmptyRow colSpan={cols} title="No data to display" text={`${text.empty} Or no records match your filter.`} />
+              ) : rows.map((v) => (
+                <tr key={v.id}>
+                  <td><span className="mono-code">{v.visitId}</span></td>
+                  <td><span className="badge badge-info">{v.visitType || categoryLabel(v.category)}</span></td>
+                  <td className="tabular-nums">{v.date}</td>
+                  <td>{v.client}</td>
+                  <td>{v.location}</td>
+                  <td><span className="mono-code">{v.serial}</span></td>
+                  <td dir="auto" style={{ fontWeight: 600 }}>{v.machine}</td>
+                  <td>{v.inspector}</td>
+                  <td><span className="mono-code">{v.code}</span></td>
+                  {showComment ? <td dir="auto">{v.comment || <span className="table-meta">—</span>}</td> : null}
+                  <td>
+                    {canUpdate ? (
+                      <div className="row-actions">
+                        <button type="button" className="row-action-btn primary" onClick={() => onAction(v)}>{text.action}</button>
+                        {kind === "confirm" ? (
+                          <button type="button" className="row-action-btn" onClick={() => void act(() => updateVisits([v.id], { status: "Pending" }), `Marked pending: ${v.visitId}`)}>Mark Pending</button>
+                        ) : null}
+                      </div>
+                    ) : <span className="table-meta">—</span>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <div className="table-footer">
+          <span className="table-meta">Showing {rows.length} of {total.toLocaleString("en-US")}</span>
+          <Pagination page={page} total={total} size={PAGE_SIZE} onPage={setPage} />
+        </div>
+      </section>
+
+      {confirming ? (
+        <Modal title={`Confirm ${confirming.visitId}`} subtitle={`${confirming.serial} — ${confirming.machine} • Code ${confirming.code}`} onClose={() => setConfirming(null)}>
+          <p className="field-label" style={{ marginBottom: 8 }}>Visit photos (the bank reviews these)</p>
+          <PhotoStrip visitId={confirming.id} canUpload={can(account.role, "upload_photos")} canDelete={can(account.role, "delete_records")} />
+          <div className="tw-modal-actions">
+            <button type="button" className="btn btn-secondary" onClick={() => setConfirming(null)}>Cancel</button>
+            <button type="button" className="btn btn-primary" onClick={() => {
+              const v = confirming;
+              setConfirming(null);
+              void act(() => updateVisits([v.id], { confirmed: true }), `Confirmed ${v.visitId}`);
+            }}>Confirm Visit</button>
+          </div>
+        </Modal>
+      ) : null}
+
+      {commenting ? (
+        <Modal title={`Follow-Up ${commenting.visitId}`} subtitle={`${commenting.serial} — ${commenting.machine}`} onClose={() => setCommenting(null)}>
+          <label className="field-label" htmlFor="followComment">Follow-up comment</label>
+          <textarea id="followComment" className="control tw-textarea" dir="auto" maxLength={1000} value={comment} onChange={(e) => setComment(e.target.value)} />
+          <div className="tw-modal-actions">
+            <button type="button" className="btn btn-secondary" onClick={() => setCommenting(null)}>Cancel</button>
+            <button type="button" className="btn btn-primary" onClick={() => {
+              const v = commenting;
+              setCommenting(null);
+              void act(() => updateVisits([v.id], { comment: comment.trim() }), `Updated follow-up: ${v.visitId}`);
+            }}>Save Comment</button>
+          </div>
+        </Modal>
+      ) : null}
+    </div>
+  );
+}
