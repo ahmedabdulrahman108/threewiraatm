@@ -221,6 +221,8 @@ export type Database = {
         Row: {
           created_at: string
           id: string
+          kind: string
+          slot: number | null
           storage_path: string
           uploaded_by: string | null
           visit_id: number
@@ -229,6 +231,8 @@ export type Database = {
         Insert: {
           created_at?: string
           id?: string
+          kind?: string
+          slot?: number | null
           storage_path: string
           uploaded_by?: string | null
           visit_id: number
@@ -236,6 +240,8 @@ export type Database = {
         Update: {
           created_at?: string
           id?: string
+          kind?: string
+          slot?: number | null
           storage_path?: string
           uploaded_by?: string | null
           visit_id?: number

@@ -67,8 +67,9 @@ function PortalShell() {
 
 function Shell({ account, onSignOut }: { account: Account; onSignOut: () => void }) {
   const params = useParams({ strict: false });
-  const route = params.page ?? "dashboard";
-  const meta = routeMeta[route] ?? { title: "Dashboard", section: "Overview" };
+  const onVisitPhotos = params.visitId !== undefined;
+  const route = params.page ?? (onVisitPhotos ? "visit-photos" : "dashboard");
+  const meta = routeMeta[route] ?? (onVisitPhotos ? { title: "Visit Photos", section: "Create Visit" } : { title: "Dashboard", section: "Overview" });
   const navigate = useNavigate();
   const [openGroup, setOpenGroup] = useState<string | null>(findGroupForRoute(route));
   const [userOpen, setUserOpen] = useState(false);

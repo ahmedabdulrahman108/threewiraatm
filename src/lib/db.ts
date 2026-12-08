@@ -2,6 +2,7 @@
 // decide what each account may see or change; these helpers only shape the data for the screens.
 import { supabase } from "@/integrations/supabase/client";
 import type { VisitCategory } from "@/lib/nav";
+import type { PhotoKind } from "@/lib/photos";
 import { primaryRole, type Role } from "@/lib/permissions";
 
 export const PAGE_SIZE = 20;
@@ -249,6 +250,12 @@ export async function visitsInRange(category: VisitCategory, fromDate: string, t
   return raw.map(toVisit);
 }
 
+export async function getVisit(id: number): Promise<VisitRow | null> {
+  const { data, error } = await supabase.from("visits").select(VISIT_SELECT).eq("id", id).maybeSingle();
+  fail(error);
+  return data ? toVisit(data as unknown as RawVisit) : null;
+}
+
 export async function createVisit(input: {
   category: VisitCategory; visitType: string; date: string; machine: MachineRow; inspector: string; userId: string; userName: string;
 }): Promise<number> {
@@ -310,21 +317,24 @@ export async function monthlyVisits(year: number): Promise<number[]> {
 
 // ---------------------------------------------------------------- photos
 const BUCKET = "visit-photos";
-export type Photo = { id: string; path: string; url: string };
+export type Photo = { id: string; path: string; url: string; kind: PhotoKind; slot: number | null };
+type PhotoRecord = { id: string; storage_path: string; kind: string; slot: number | null };
 export type PhotoVisit = VisitRow & { photoList: Photo[] };
 
 export async function visitPhotos(visitId: number): Promise<Photo[]> {
-  const { data, error } = await supabase.from("visit_photos").select("id, storage_path").eq("visit_id", visitId).order("created_at");
+  const { data, error } = await supabase.from("visit_photos").select("id, storage_path, kind, slot").eq("visit_id", visitId).order("kind", { ascending: false }).order("slot").order("created_at");
   fail(error);
   return signPhotos(data ?? []);
 }
 
-async function signPhotos(rows: { id: string; storage_path: string }[]): Promise<Photo[]> {
+async function signPhotos(rows: PhotoRecord[]): Promise<Photo[]> {
   if (rows.length === 0) return [];
   const { data, error } = await supabase.storage.from(BUCKET).createSignedUrls(rows.map((r) => r.storage_path), 3600);
   fail(error);
   const urls = new Map((data ?? []).map((d) => [d.path ?? "", d.signedUrl]));
-  return rows.map((r) => ({ id: r.id, path: r.storage_path, url: urls.get(r.storage_path) ?? "" })).filter((p) => p.url);
+  return rows
+    .map((r): Photo => ({ id: r.id, path: r.storage_path, url: urls.get(r.storage_path) ?? "", kind: r.kind === "before" ? "before" : "after", slot: r.slot }))
+    .filter((p) => p.url);
 }
 
 /** Completed visits with their photos. onlyWithPhotos hides visits nobody has photographed yet. */
@@ -332,12 +342,12 @@ export async function listPhotoVisits(page: number, serial: string, onlyWithPhot
   const size = 9;
   const from = (page - 1) * size;
   const select = VISIT_SELECT.replace("visit_photos(count)", "visit_photos(count)") +
-    (onlyWithPhotos ? ", photo_rows:visit_photos!inner(id, storage_path)" : ", photo_rows:visit_photos(id, storage_path)");
+    (onlyWithPhotos ? ", photo_rows:visit_photos!inner(id, storage_path, kind, slot)" : ", photo_rows:visit_photos(id, storage_path, kind, slot)");
   let q = supabase.from("visits").select(select, { count: "exact" }).eq("status", "Completed");
   if (serial.trim()) q = q.ilike("machines.serial", like(serial));
   const { data, error, count } = await q.order("confirmed_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).range(from, from + size - 1);
   fail(error);
-  const raw = (data ?? []) as unknown as (RawVisit & { photo_rows: { id: string; storage_path: string }[] })[];
+  const raw = (data ?? []) as unknown as (RawVisit & { photo_rows: PhotoRecord[] })[];
   const signed = await signPhotos(raw.flatMap((v) => v.photo_rows));
   const byPath = new Map(signed.map((p) => [p.path, p]));
   const rows: PhotoVisit[] = raw.map((v) => ({
@@ -348,15 +358,18 @@ export async function listPhotoVisits(page: number, serial: string, onlyWithPhot
   return { rows, total: count ?? 0, size };
 }
 
-export async function uploadVisitPhoto(visitId: number, file: File, userId: string) {
+export async function uploadVisitPhoto(visitId: number, file: File, userId: string, kind: PhotoKind, slot: number) {
   if (!file.type.startsWith("image/")) throw new Error("Only image files can be uploaded.");
   if (file.size > 10 * 1024 * 1024) throw new Error("Each photo must be under 10 MB.");
   const ext = (file.name.split(".").pop() ?? "jpg").toLowerCase().replace(/[^a-z0-9]/g, "") || "jpg";
   const path = `${visitId}/${crypto.randomUUID()}.${ext}`;
   const up = await supabase.storage.from(BUCKET).upload(path, file, { contentType: file.type });
   fail(up.error);
-  const { error } = await supabase.from("visit_photos").insert({ visit_id: visitId, storage_path: path, uploaded_by: userId });
-  fail(error);
+  const { error } = await supabase.from("visit_photos").insert({ visit_id: visitId, storage_path: path, uploaded_by: userId, kind, slot });
+  if (error) {
+    await supabase.storage.from(BUCKET).remove([path]);
+    throw new Error(error.code === "23505" ? "This photo position was already filled. Reload the page to see it." : error.message);
+  }
 }
 
 export async function deleteVisitPhoto(photo: Photo) {

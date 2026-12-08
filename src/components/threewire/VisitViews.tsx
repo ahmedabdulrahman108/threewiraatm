@@ -1,11 +1,13 @@
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState, type FormEvent } from "react";
 import {
-  allVisits, createVisit, deleteVisitPhoto, deleteVisits, inspectorNames, listVisits, PAGE_SIZE, searchMachines, updateVisits, uploadVisitPhoto,
+  allVisits, createVisit, deleteVisitPhoto, deleteVisits, inspectorNames, listVisits, PAGE_SIZE, searchMachines, updateVisits,
   visitPhotos, type MachineRow, type Photo, type QueueKind, type VisitFilters, type VisitRow,
 } from "@/lib/db";
 import { categoryLabel, type VisitCategory } from "@/lib/nav";
 import { can } from "@/lib/permissions";
+import { KIND_LABEL, PHOTO_KINDS } from "@/lib/photos";
 import { EmptyRow, errorText, ExportButtons, LoadingRow, Modal, Pagination, statusBadge, useAccount, useDebounced, useToast } from "./ui";
 
 const today = () => {
@@ -15,38 +17,18 @@ const today = () => {
 
 // ------------------------------------------------------------ photos on a visit
 export function PhotoStrip({ visitId, canUpload, canDelete, onChanged }: { visitId: number; canUpload: boolean; canDelete: boolean; onChanged?: () => void }) {
-  const account = useAccount();
   const toast = useToast();
   const qc = useQueryClient();
   const photos = useQuery({ queryKey: ["visit-photos", visitId], queryFn: () => visitPhotos(visitId) });
-  const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState<Photo | null>(null);
-
-  const refresh = async () => {
-    await qc.invalidateQueries({ queryKey: ["visit-photos", visitId] });
-    await qc.invalidateQueries({ queryKey: ["photo-visits"] });
-    onChanged?.();
-  };
-
-  const upload = async (files: FileList | null) => {
-    if (!files || files.length === 0) return;
-    setBusy(true);
-    try {
-      for (const file of Array.from(files)) await uploadVisitPhoto(visitId, file, account.userId);
-      toast(`Uploaded ${files.length} photo${files.length > 1 ? "s" : ""}`);
-      await refresh();
-    } catch (e) {
-      toast(errorText(e));
-    } finally {
-      setBusy(false);
-    }
-  };
 
   const remove = async (p: Photo) => {
     if (!window.confirm("Delete this photo?")) return;
     try {
       await deleteVisitPhoto(p);
-      await refresh();
+      await qc.invalidateQueries({ queryKey: ["visit-photos", visitId] });
+      await qc.invalidateQueries({ queryKey: ["photo-visits"] });
+      onChanged?.();
     } catch (e) {
       toast(errorText(e));
     }
@@ -57,26 +39,31 @@ export function PhotoStrip({ visitId, canUpload, canDelete, onChanged }: { visit
     <div>
       {photos.isPending ? <div className="row-loading">Loading photos…</div> : list.length === 0 ? (
         <p className="table-meta" style={{ margin: "0 0 10px" }}>No photos on this visit yet.</p>
-      ) : (
-        <div className="photo-grid" style={{ marginBottom: 10 }}>
-          {list.map((p, i) => (
-            <div key={p.id} style={{ position: "relative" }}>
-              <button type="button" className="photo-thumb" style={{ width: "100%" }} onClick={() => setOpen(p)} aria-label={`Open photo ${i + 1}`}>
-                <img src={p.url} alt={`Visit photo ${i + 1}`} loading="lazy" />
-              </button>
-              {canDelete ? <button type="button" className="photo-remove" aria-label={`Delete photo ${i + 1}`} onClick={() => void remove(p)}>×</button> : null}
-            </div>
-          ))}
-        </div>
-      )}
+      ) : PHOTO_KINDS.map((kind) => {
+        const group = list.filter((p) => p.kind === kind);
+        return (
+          <div key={kind} style={{ marginBottom: 12 }}>
+            <p className="field-label" style={{ marginBottom: 6 }}>{KIND_LABEL[kind]} ({group.length})</p>
+            {group.length === 0 ? <p className="table-meta" style={{ margin: 0 }}>No {kind} photos yet.</p> : (
+              <div className="photo-grid">
+                {group.map((p, i) => (
+                  <div key={p.id} style={{ position: "relative" }}>
+                    <button type="button" className="photo-thumb" style={{ width: "100%" }} onClick={() => setOpen(p)} aria-label={`Open ${kind} photo ${p.slot ?? i + 1}`}>
+                      <img src={p.url} alt={`${KIND_LABEL[kind]} photo ${p.slot ?? i + 1}`} loading="lazy" />
+                    </button>
+                    {canDelete ? <button type="button" className="photo-remove" aria-label={`Delete ${kind} photo ${p.slot ?? i + 1}`} onClick={() => void remove(p)}>×</button> : null}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })}
       {canUpload ? (
-        <label className="btn btn-secondary btn-sm" style={{ cursor: "pointer" }}>
-          {busy ? "Uploading…" : "Add Photos"}
-          <input type="file" accept="image/*" multiple hidden disabled={busy} onChange={(e) => { void upload(e.target.files); e.target.value = ""; }} />
-        </label>
+        <Link to="/app/visit-photos/$visitId" params={{ visitId: String(visitId) }} className="btn btn-secondary btn-sm" style={{ textDecoration: "none" }}>Upload Photos</Link>
       ) : null}
       {open ? (
-        <Modal title="Visit Photo" wide onClose={() => setOpen(null)}>
+        <Modal title={`${KIND_LABEL[open.kind]} Photo`} wide onClose={() => setOpen(null)}>
           <img className="lightbox-img" src={open.url} alt="Visit photo enlarged" />
         </Modal>
       ) : null}
@@ -90,7 +77,9 @@ export function CreateVisitView({ category }: { category: VisitCategory }) {
   const account = useAccount();
   const toast = useToast();
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const canCreate = can(account.role, "create_visits");
+  const canUpload = can(account.role, "upload_photos");
   const canUpdate = can(account.role, "update_visits");
   const canDelete = can(account.role, "delete_records");
 
@@ -122,6 +111,17 @@ export function CreateVisitView({ category }: { category: VisitCategory }) {
       toast(message);
       setSelected(new Set());
       await qc.invalidateQueries();
+    } catch (e) {
+      toast(errorText(e));
+    }
+  };
+
+  // Starting a visit opens its photo page straight away.
+  const startVisit = async (v: VisitRow) => {
+    try {
+      await updateVisits([v.id], { status: "In Progress" });
+      await qc.invalidateQueries();
+      void navigate({ to: "/app/visit-photos/$visitId", params: { visitId: String(v.id) } });
     } catch (e) {
       toast(errorText(e));
     }
@@ -240,7 +240,9 @@ export function CreateVisitView({ category }: { category: VisitCategory }) {
                   <td>{v.user}</td>
                   <td>
                     {canUpdate && v.status === "Scheduled" ? (
-                      <button type="button" className="row-action-btn primary" onClick={() => void act(() => updateVisits([v.id], { status: "In Progress" }), `Started visit ${v.visitId}`)}>Start Visit</button>
+                      <button type="button" className="row-action-btn primary" onClick={() => void startVisit(v)}>Start Visit</button>
+                    ) : canUpload && v.status === "In Progress" ? (
+                      <Link to="/app/visit-photos/$visitId" params={{ visitId: String(v.id) }} className="row-action-btn" style={{ textDecoration: "none" }}>Upload Photos</Link>
                     ) : <span className="table-meta">—</span>}
                   </td>
                 </tr>
@@ -289,6 +291,7 @@ export function QueueView({ title, kind, category }: { title: string; kind: Excl
   const [page, setPage] = useState(1);
   const [confirming, setConfirming] = useState<VisitRow | null>(null);
   const [commenting, setCommenting] = useState<VisitRow | null>(null);
+  const [viewing, setViewing] = useState<VisitRow | null>(null);
   const [comment, setComment] = useState("");
   const debounced = useDebounced(filters);
 
@@ -372,6 +375,9 @@ export function QueueView({ title, kind, category }: { title: string; kind: Excl
                         {kind === "confirm" ? (
                           <button type="button" className="row-action-btn" onClick={() => void act(() => updateVisits([v.id], { status: "Pending" }), `Marked pending: ${v.visitId}`)}>Mark Pending</button>
                         ) : null}
+                        {kind === "control" ? (
+                          <button type="button" className="row-action-btn" onClick={() => setViewing(v)}>Photos ({v.photos})</button>
+                        ) : null}
                       </div>
                     ) : <span className="table-meta">—</span>}
                   </td>
@@ -398,6 +404,12 @@ export function QueueView({ title, kind, category }: { title: string; kind: Excl
               void act(() => updateVisits([v.id], { confirmed: true }), `Confirmed ${v.visitId}`);
             }}>Confirm Visit</button>
           </div>
+        </Modal>
+      ) : null}
+
+      {viewing ? (
+        <Modal title={`Photos ${viewing.visitId}`} subtitle={`${viewing.serial} — ${viewing.machine}`} wide onClose={() => setViewing(null)}>
+          <PhotoStrip visitId={viewing.id} canUpload={false} canDelete={can(account.role, "delete_records")} onChanged={() => void qc.invalidateQueries({ queryKey: ["visits"] })} />
         </Modal>
       ) : null}
 

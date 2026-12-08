@@ -16,6 +16,7 @@ import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as AuthenticatedAppRouteImport } from './routes/_authenticated/app'
 import { Route as AuthenticatedAppIndexRouteImport } from './routes/_authenticated/app.index'
 import { Route as AuthenticatedAppPageRouteImport } from './routes/_authenticated/app.$page'
+import { Route as AuthenticatedAppVisitPhotosVisitIdRouteImport } from './routes/_authenticated/app.visit-photos.$visitId'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -51,6 +52,12 @@ const AuthenticatedAppPageRoute = AuthenticatedAppPageRouteImport.update({
   path: '/$page',
   getParentRoute: () => AuthenticatedAppRoute,
 } as any)
+const AuthenticatedAppVisitPhotosVisitIdRoute =
+  AuthenticatedAppVisitPhotosVisitIdRouteImport.update({
+    id: '/visit-photos/$visitId',
+    path: '/visit-photos/$visitId',
+    getParentRoute: () => AuthenticatedAppRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -59,6 +66,7 @@ export interface FileRoutesByFullPath {
   '/app': typeof AuthenticatedAppRouteWithChildren
   '/app/$page': typeof AuthenticatedAppPageRoute
   '/app/': typeof AuthenticatedAppIndexRoute
+  '/app/visit-photos/$visitId': typeof AuthenticatedAppVisitPhotosVisitIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -66,6 +74,7 @@ export interface FileRoutesByTo {
   '/reset-password': typeof ResetPasswordRoute
   '/app/$page': typeof AuthenticatedAppPageRoute
   '/app': typeof AuthenticatedAppIndexRoute
+  '/app/visit-photos/$visitId': typeof AuthenticatedAppVisitPhotosVisitIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -76,12 +85,26 @@ export interface FileRoutesById {
   '/_authenticated/app': typeof AuthenticatedAppRouteWithChildren
   '/_authenticated/app/$page': typeof AuthenticatedAppPageRoute
   '/_authenticated/app/': typeof AuthenticatedAppIndexRoute
+  '/_authenticated/app/visit-photos/$visitId': typeof AuthenticatedAppVisitPhotosVisitIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/auth' | '/reset-password' | '/app' | '/app/$page' | '/app/'
+  fullPaths:
+    | '/'
+    | '/auth'
+    | '/reset-password'
+    | '/app'
+    | '/app/$page'
+    | '/app/'
+    | '/app/visit-photos/$visitId'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/auth' | '/reset-password' | '/app/$page' | '/app'
+  to:
+    | '/'
+    | '/auth'
+    | '/reset-password'
+    | '/app/$page'
+    | '/app'
+    | '/app/visit-photos/$visitId'
   id:
     | '__root__'
     | '/'
@@ -91,6 +114,7 @@ export interface FileRouteTypes {
     | '/_authenticated/app'
     | '/_authenticated/app/$page'
     | '/_authenticated/app/'
+    | '/_authenticated/app/visit-photos/$visitId'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -151,17 +175,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedAppPageRouteImport
       parentRoute: typeof AuthenticatedAppRoute
     }
+    '/_authenticated/app/visit-photos/$visitId': {
+      id: '/_authenticated/app/visit-photos/$visitId'
+      path: '/visit-photos/$visitId'
+      fullPath: '/app/visit-photos/$visitId'
+      preLoaderRoute: typeof AuthenticatedAppVisitPhotosVisitIdRouteImport
+      parentRoute: typeof AuthenticatedAppRoute
+    }
   }
 }
 
 interface AuthenticatedAppRouteChildren {
   AuthenticatedAppPageRoute: typeof AuthenticatedAppPageRoute
   AuthenticatedAppIndexRoute: typeof AuthenticatedAppIndexRoute
+  AuthenticatedAppVisitPhotosVisitIdRoute: typeof AuthenticatedAppVisitPhotosVisitIdRoute
 }
 
 const AuthenticatedAppRouteChildren: AuthenticatedAppRouteChildren = {
   AuthenticatedAppPageRoute: AuthenticatedAppPageRoute,
   AuthenticatedAppIndexRoute: AuthenticatedAppIndexRoute,
+  AuthenticatedAppVisitPhotosVisitIdRoute:
+    AuthenticatedAppVisitPhotosVisitIdRoute,
 }
 
 const AuthenticatedAppRouteWithChildren =
