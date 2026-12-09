@@ -116,3 +116,8 @@ a.nav-link, a.nav-sublink { text-decoration: none; }
 }
 .photo-slot-tag.is-saved { background: rgba(22, 163, 74, 0.9); }
 @media (max-width: 700px) { .photo-slots { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Create Visit: pick several machines of one governorate */
+.machine-pick { margin-top: 8px; max-height: 240px; overflow-y: auto; border: 1px solid rgba(15, 23, 42, 0.12); border-radius: 8px; padding: 8px 10px; background: #fff; }
+.machine-pick-row { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 6px 4px; font-size: 13px; cursor: pointer; border-radius: 6px; }
+.machine-pick-row:hover { background: rgba(15, 23, 42, 0.04); }

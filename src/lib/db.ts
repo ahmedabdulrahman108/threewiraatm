@@ -4,6 +4,7 @@ import { supabase } from "@/integrations/supabase/client";
 import type { VisitCategory } from "@/lib/nav";
 import type { PhotoKind } from "@/lib/photos";
 import { primaryRole, type Role } from "@/lib/permissions";
+import { allowedLocations, newVisitRows, type NewVisitInput } from "@/lib/visits";
 
 export const PAGE_SIZE = 20;
 const like = (v: string) => `%${v.trim().replace(/[%_\\]/g, (m) => `\\${m}`)}%`;
@@ -163,6 +164,23 @@ export async function searchMachines(term: string, limit = 12): Promise<MachineR
   return ((data ?? []) as unknown as RawMachine[]).map(toMachine);
 }
 
+/** Active governorates (locations) the signed-in account may create visits in. */
+export async function myLocations(userId: string, role: Role | null): Promise<{ id: number; name: string }[]> {
+  const [locs, mine] = await Promise.all([
+    supabase.from("locations").select("id, name").eq("status", "Active").order("name"),
+    supabase.from("user_locations").select("location_id").eq("user_id", userId),
+  ]);
+  fail(locs.error); fail(mine.error);
+  return allowedLocations(locs.data ?? [], (mine.data ?? []).map((l) => l.location_id), role === "operations_manager");
+}
+
+export async function machinesInLocation(locationId: number): Promise<MachineRow[]> {
+  const raw = await readAll<RawMachine>((from, to) =>
+    supabase.from("machines").select(MACHINE_SELECT).eq("location_id", locationId).order("serial").range(from, to),
+  );
+  return raw.map(toMachine);
+}
+
 export type MachineInput = {
   id?: number; serial: string; name: string; clientId: number; locationId: number; type: string; category: string; comments: string; sendMail: boolean;
 };
@@ -256,16 +274,13 @@ export async function getVisit(id: number): Promise<VisitRow | null> {
   return data ? toVisit(data as unknown as RawVisit) : null;
 }
 
-export async function createVisit(input: {
-  category: VisitCategory; visitType: string; date: string; machine: MachineRow; inspector: string; userId: string; userName: string;
-}): Promise<number> {
-  const { data, error } = await supabase.from("visits").insert({
-    category: input.category, visit_type: input.visitType, visit_date: input.date, machine_id: input.machine.id,
-    client_id: input.machine.clientId, location_id: input.machine.locationId, inspector: input.inspector,
-    created_by: input.userId, created_by_name: input.userName,
-  }).select("id").single();
+/** Creates one visit per picked machine in a single save and returns the new visit numbers. */
+export async function createVisits(input: NewVisitInput): Promise<number[]> {
+  const rows = newVisitRows(input);
+  if (rows.length === 0) return [];
+  const { data, error } = await supabase.from("visits").insert(rows).select("id");
   fail(error);
-  return data.id;
+  return (data ?? []).map((r) => r.id).sort((x, y) => x - y);
 }
 
 export type VisitPatch = { status?: string; confirmed?: boolean; verified?: boolean; comment?: string };

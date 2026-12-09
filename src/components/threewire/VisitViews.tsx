@@ -2,8 +2,8 @@ import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-quer
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState, type FormEvent } from "react";
 import {
-  allVisits, createVisit, deleteVisitPhoto, deleteVisits, inspectorNames, listVisits, PAGE_SIZE, searchMachines, updateVisits,
-  visitPhotos, type MachineRow, type Photo, type QueueKind, type VisitFilters, type VisitRow,
+  allVisits, createVisits, deleteVisitPhoto, deleteVisits, inspectorNames, listVisits, machinesInLocation, myLocations, PAGE_SIZE, updateVisits,
+  visitPhotos, type Photo, type QueueKind, type VisitFilters, type VisitRow,
 } from "@/lib/db";
 import { categoryLabel, type VisitCategory } from "@/lib/nav";
 import { can } from "@/lib/permissions";
@@ -87,10 +87,11 @@ export function CreateVisitView({ category }: { category: VisitCategory }) {
   const [date, setDate] = useState(today);
   const [inspector, setInspector] = useState("");
   const [term, setTerm] = useState("");
-  const [machine, setMachine] = useState<MachineRow | null>(null);
+  const [locationId, setLocationId] = useState<number | null>(null);
+  const [picked, setPicked] = useState<Set<number>>(new Set());
+  const [saving, setSaving] = useState(false);
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<Set<number>>(new Set());
-  const debouncedTerm = useDebounced(term);
 
   useEffect(() => {
     setVisitType(label);
@@ -98,12 +99,24 @@ export function CreateVisitView({ category }: { category: VisitCategory }) {
     setSelected(new Set());
   }, [label]);
 
-  const options = useQuery({ queryKey: ["machine-search", debouncedTerm], queryFn: () => searchMachines(debouncedTerm), enabled: canCreate });
+  const locations = useQuery({ queryKey: ["my-locations", account.userId, account.role], queryFn: () => myLocations(account.userId, account.role), enabled: canCreate });
+  const locationList = locations.data ?? [];
+  const activeLocation = locationList.find((l) => l.id === locationId) ?? (locationList.length === 1 ? locationList[0] : null);
+  const activeLocationId = activeLocation?.id ?? null;
+  const machines = useQuery({
+    queryKey: ["location-machines", activeLocationId],
+    queryFn: () => machinesInLocation(activeLocationId as number),
+    enabled: canCreate && activeLocationId !== null,
+  });
+  const machineList = machines.data ?? [];
+  const needle = term.trim().toLowerCase();
+  const shown = needle ? machineList.filter((m) => `${m.serial} ${m.name} ${m.client}`.toLowerCase().includes(needle)) : machineList;
+  const pickedMachines = machineList.filter((m) => picked.has(m.id));
+  const allShownPicked = shown.length > 0 && shown.every((m) => picked.has(m.id));
   const inspectors = useQuery({ queryKey: ["inspectors"], queryFn: inspectorNames, enabled: canCreate });
   const visits = useQuery({ queryKey: ["visits", "created", category, page], queryFn: () => listVisits("created", category, page), placeholderData: keepPreviousData });
   const rows = visits.data?.rows ?? [];
   const total = visits.data?.total ?? 0;
-  const chosen = machine ?? options.data?.[0] ?? null;
 
   const act = async (fn: () => Promise<unknown>, message: string) => {
     try {
@@ -129,15 +142,22 @@ export function CreateVisitView({ category }: { category: VisitCategory }) {
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!chosen) return toast("Choose a machine first");
+    if (saving) return;
+    if (!activeLocation) return toast("Choose a governorate first");
+    if (pickedMachines.length === 0) return toast("Select at least one machine");
     if (!inspector.trim()) return toast("Enter the inspector name");
+    setSaving(true);
     try {
-      const id = await createVisit({ category, visitType, date, machine: chosen, inspector: inspector.trim(), userId: account.userId, userName: account.username });
-      toast(`Created visit V-${id}`);
+      const created = await createVisits({ category, visitType, date, machines: pickedMachines, inspector: inspector.trim(), userId: account.userId, userName: account.username });
+      toast(created.length === 1 ? `Created visit V-${created[0]}` : `Created ${created.length} visits in ${activeLocation.name}`);
+      setPicked(new Set());
+      setTerm("");
       setPage(1);
       await qc.invalidateQueries();
     } catch (err) {
       toast(errorText(err));
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -173,24 +193,57 @@ export function CreateVisitView({ category }: { category: VisitCategory }) {
                 <datalist id="inspectorList">{(inspectors.data ?? []).map((n) => <option key={n} value={n} />)}</datalist>
               </div>
               <div className="field">
-                <label className="field-label" htmlFor="cvSearch">Find Machine</label>
-                <input id="cvSearch" className="control" type="search" placeholder="Type a serial or machine name..." value={term} onChange={(e) => { setTerm(e.target.value); setMachine(null); }} />
-              </div>
-              <div className="field span-2">
-                <label className="field-label" htmlFor="cvSerial">Machine Serial</label>
-                <select id="cvSerial" className="control" value={chosen?.id ?? ""} onChange={(e) => setMachine(options.data?.find((m) => m.id === Number(e.target.value)) ?? null)}>
-                  {(options.data ?? []).length === 0 ? <option value="">No machine matches</option> : null}
-                  {(options.data ?? []).map((m) => <option key={m.id} value={m.id}>{m.serial} — {m.name}</option>)}
+                <label className="field-label" htmlFor="cvLocation">Governorate</label>
+                <select id="cvLocation" className="control" value={activeLocationId ?? ""} onChange={(e) => { setLocationId(e.target.value ? Number(e.target.value) : null); setPicked(new Set()); setTerm(""); }}>
+                  {locationList.length !== 1 ? <option value="">{locations.isPending ? "Loading…" : "Choose a governorate"}</option> : null}
+                  {locationList.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
                 </select>
+              </div>
+              <div className="field span-full">
+                <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 6 }}>
+                  <label className="field-label" htmlFor="cvSearch" style={{ margin: 0 }}>
+                    Machines{activeLocation ? ` in ${activeLocation.name}` : ""} — <span className="tabular-nums">{pickedMachines.length}</span> selected
+                  </label>
+                  {activeLocation && machineList.length > 0 ? (
+                    <label className="check-chip" style={{ margin: 0 }}>
+                      <input type="checkbox" checked={allShownPicked} onChange={(e) => {
+                        const next = new Set(picked);
+                        for (const m of shown) if (e.target.checked) next.add(m.id); else next.delete(m.id);
+                        setPicked(next);
+                      }} />
+                      Select all{needle ? " shown" : ""} ({shown.length})
+                    </label>
+                  ) : null}
+                </div>
+                <input id="cvSearch" className="control" type="search" placeholder="Filter by serial, machine name or client..." value={term} disabled={!activeLocation} onChange={(e) => setTerm(e.target.value)} />
+                <div className="machine-pick" role="group" aria-label="Machines to visit">
+                  {!activeLocation ? <p className="table-meta" style={{ margin: 0 }}>Choose a governorate to list its machines.</p>
+                    : machines.isPending ? <p className="table-meta" style={{ margin: 0 }}>Loading machines…</p>
+                    : machineList.length === 0 ? <p className="table-meta" style={{ margin: 0 }}>No machines in {activeLocation.name} yet.</p>
+                    : shown.length === 0 ? <p className="table-meta" style={{ margin: 0 }}>No machine matches the filter.</p>
+                    : shown.map((m) => (
+                      <label key={m.id} className="machine-pick-row">
+                        <input type="checkbox" checked={picked.has(m.id)} onChange={(e) => {
+                          const next = new Set(picked);
+                          if (e.target.checked) next.add(m.id); else next.delete(m.id);
+                          setPicked(next);
+                        }} />
+                        <span className="mono-code">{m.serial}</span>
+                        <span dir="auto" style={{ fontWeight: 600 }}>{m.name}</span>
+                        <span className="table-meta">{m.client}</span>
+                      </label>
+                    ))}
+                </div>
               </div>
             </div>
             <div className="form-footer">
               <span className="table-meta">
-                {chosen ? <>Client: <strong>{chosen.client}</strong> • Location: <strong>{chosen.location}</strong> • </> : null}
-                Verification code is generated automatically
+                One visit is created for each selected machine • Verification codes are generated automatically
               </span>
               <div className="btn-row">
-                <button type="submit" className="btn btn-primary">Create Visit</button>
+                <button type="submit" className="btn btn-primary" disabled={saving}>
+                  {saving ? "Creating…" : pickedMachines.length > 1 ? `Create ${pickedMachines.length} Visits` : "Create Visit"}
+                </button>
               </div>
             </div>
           </form>
