@@ -8,6 +8,7 @@ import {
 import { categoryLabel, type VisitCategory } from "@/lib/nav";
 import { can } from "@/lib/permissions";
 import { KIND_LABEL, PHOTO_KINDS } from "@/lib/photos";
+import { matchPastedSerials } from "@/lib/visits";
 import { EmptyRow, errorText, ExportButtons, LoadingRow, Modal, Pagination, statusBadge, useAccount, useDebounced, useToast } from "./ui";
 
 const today = () => {
@@ -87,6 +88,8 @@ export function CreateVisitView({ category }: { category: VisitCategory }) {
   const [date, setDate] = useState(today);
   const [inspector, setInspector] = useState("");
   const [term, setTerm] = useState("");
+  const [pasted, setPasted] = useState("");
+  const [pasteNote, setPasteNote] = useState<{ found: number; missing: string[] } | null>(null);
   const [locationId, setLocationId] = useState<number | null>(null);
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [saving, setSaving] = useState(false);
@@ -140,6 +143,16 @@ export function CreateVisitView({ category }: { category: VisitCategory }) {
     }
   };
 
+  // Tick exactly the machines whose numbers were pasted (e.g. copied from Notepad).
+  const applyPasted = () => {
+    if (!activeLocation) return toast("Choose a governorate first");
+    const { ids, missing } = matchPastedSerials(pasted, machineList);
+    if (ids.length === 0 && missing.length === 0) return toast("Paste the machine numbers first");
+    setPicked(new Set(ids));
+    setTerm("");
+    setPasteNote({ found: ids.length, missing });
+  };
+
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (saving) return;
@@ -152,6 +165,8 @@ export function CreateVisitView({ category }: { category: VisitCategory }) {
       toast(created.length === 1 ? `Created visit V-${created[0]}` : `Created ${created.length} visits in ${activeLocation.name}`);
       setPicked(new Set());
       setTerm("");
+      setPasted("");
+      setPasteNote(null);
       setPage(1);
       await qc.invalidateQueries();
     } catch (err) {
@@ -194,10 +209,23 @@ export function CreateVisitView({ category }: { category: VisitCategory }) {
               </div>
               <div className="field">
                 <label className="field-label" htmlFor="cvLocation">Governorate</label>
-                <select id="cvLocation" className="control" value={activeLocationId ?? ""} onChange={(e) => { setLocationId(e.target.value ? Number(e.target.value) : null); setPicked(new Set()); setTerm(""); }}>
+                <select id="cvLocation" className="control" value={activeLocationId ?? ""} onChange={(e) => { setLocationId(e.target.value ? Number(e.target.value) : null); setPicked(new Set()); setTerm(""); setPasteNote(null); }}>
                   {locationList.length !== 1 ? <option value="">{locations.isPending ? "Loading…" : "Choose a governorate"}</option> : null}
                   {locationList.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
                 </select>
+              </div>
+              <div className="field span-full">
+                <label className="field-label" htmlFor="cvPaste">Paste machine numbers</label>
+                <textarea id="cvPaste" className="control tw-textarea" style={{ minHeight: 72 }} placeholder="Paste serial numbers here — one per line, or separated by commas or spaces" value={pasted} disabled={!activeLocation} onChange={(e) => setPasted(e.target.value)} />
+                <div className="btn-row" style={{ marginTop: 8, alignItems: "center" }}>
+                  <button type="button" className="btn btn-secondary" disabled={!activeLocation || machines.isPending || !pasted.trim()} onClick={applyPasted}>Select pasted machines</button>
+                  {pasteNote ? <span className="table-meta" role="status">{pasteNote.found} selected from the pasted list</span> : null}
+                </div>
+                {pasteNote && pasteNote.missing.length > 0 ? (
+                  <p className="tw-notice" role="alert">
+                    Not found in {activeLocation?.name ?? "this governorate"} ({pasteNote.missing.length}): {pasteNote.missing.join(", ")}
+                  </p>
+                ) : null}
               </div>
               <div className="field span-full">
                 <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 6 }}>

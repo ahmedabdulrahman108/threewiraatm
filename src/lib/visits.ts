@@ -24,3 +24,20 @@ export function allowedLocations<T extends { id: number }>(all: T[], assignedIds
   if (seesAll || assignedIds.length === 0) return all;
   return all.filter((l) => assignedIds.includes(l.id));
 }
+
+/** Machine numbers pasted from a list (one per line, or separated by commas or spaces): which machines they match, and which numbers were not found. */
+export function matchPastedSerials<T extends { id: number; serial: string }>(text: string, machines: T[]): { ids: number[]; missing: string[] } {
+  const bySerial = new Map(machines.map((m) => [m.serial.trim().toLowerCase(), m.id]));
+  const ids: number[] = [];
+  const missing: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of text.split(/[\s,;،]+/)) {
+    const key = raw.trim().toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    const id = bySerial.get(key);
+    if (id === undefined) missing.push(raw.trim());
+    else ids.push(id);
+  }
+  return { ids, missing };
+}

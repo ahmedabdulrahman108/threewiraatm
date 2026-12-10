@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { allowedLocations, newVisitRows } from "@/lib/visits";
+import { allowedLocations, matchPastedSerials, newVisitRows } from "@/lib/visits";
 
 const base = { category: "cleaning" as const, visitType: "Cleaning", date: "2026-12-10", inspector: "Omar", userId: "u1", userName: "admin1" };
 
@@ -27,5 +27,21 @@ describe("governorates on Create Visit", () => {
   it("the Operations Manager and accounts with no assignment get every governorate", () => {
     expect(allowedLocations(all, [4], true)).toHaveLength(3);
     expect(allowedLocations(all, [], false)).toHaveLength(3);
+  });
+});
+
+describe("pasting machine numbers on Create Visit", () => {
+  const machines = [{ id: 1, serial: "ATM1001" }, { id: 2, serial: "ATM1002" }, { id: 3, serial: "ATM1003" }];
+
+  it("selects only the machines whose numbers were pasted, one per line", () => {
+    expect(matchPastedSerials("ATM1001\r\nATM1003\n", machines)).toEqual({ ids: [1, 3], missing: [] });
+  });
+
+  it("accepts commas, spaces, repeats and different letter case", () => {
+    expect(matchPastedSerials("atm1002, ATM1001  atm1002", machines).ids).toEqual([2, 1]);
+  });
+
+  it("reports numbers that are not in the chosen governorate", () => {
+    expect(matchPastedSerials("ATM1001\nXYZ9", machines)).toEqual({ ids: [1], missing: ["XYZ9"] });
   });
 });
