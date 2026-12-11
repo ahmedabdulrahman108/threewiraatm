@@ -2,12 +2,14 @@ import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-quer
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState, type FormEvent } from "react";
 import {
-  allVisits, createVisits, deleteVisitPhoto, deleteVisits, inspectorNames, listVisits, machinesInLocation, myLocations, PAGE_SIZE, updateVisits,
+  allVisits, createVisits, deleteVisitPhoto, deleteVisits, getVisit, inspectorNames, listVisits, machinesInLocation, myLocations, PAGE_SIZE, updateVisits,
   visitPhotos, type Photo, type QueueKind, type VisitFilters, type VisitRow,
 } from "@/lib/db";
+import { downloadBlob } from "@/lib/export";
 import { categoryLabel, type VisitCategory } from "@/lib/nav";
 import { can } from "@/lib/permissions";
 import { KIND_LABEL, PHOTO_KINDS } from "@/lib/photos";
+import { buildVisitReport, reportFileName } from "@/lib/visit-report";
 import { matchPastedSerials } from "@/lib/visits";
 import { EmptyRow, errorText, ExportButtons, LoadingRow, Modal, Pagination, statusBadge, useAccount, useDebounced, useToast } from "./ui";
 
@@ -15,6 +17,58 @@ const today = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
+
+// ------------------------------------------------------------ notes and report of a visit
+export const NOTES_MAX = 2000;
+
+/** What the person doing the visit wrote during it. The team leader and the bank read it here. */
+export function VisitNotes({ notes }: { notes: string }) {
+  return (
+    <div className="visit-notes">
+      <p className="field-label" style={{ marginBottom: 4 }}>Visit notes</p>
+      {notes.trim() ? <p className="visit-notes-text" dir="auto">{notes}</p> : <p className="table-meta" style={{ margin: 0 }}>No notes were written for this visit.</p>}
+    </div>
+  );
+}
+
+/** Builds the PDF report of one visit (details, notes, before and after photos) and downloads it. */
+export function ReportButton({ visit, className = "row-action-btn" }: { visit: VisitRow; className?: string }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const [ready, setReady] = useState<{ blob: Blob; name: string } | null>(null);
+
+  const run = async () => {
+    if (ready) {
+      downloadBlob(ready.blob, ready.name);
+      setReady(null);
+      return;
+    }
+    setBusy(true);
+    const started = Date.now();
+    try {
+      const [fresh, photos] = await Promise.all([getVisit(visit.id), visitPhotos(visit.id)]);
+      const blob = await buildVisitReport(fresh ?? visit, photos);
+      const name = reportFileName(visit);
+      if (Date.now() - started < 900) {
+        downloadBlob(blob, name);
+        toast(`Downloaded ${name}`);
+      } else {
+        setReady({ blob, name });
+        toast(`Report for ${visit.visitId} is ready — press Download Report`);
+      }
+    } catch (e) {
+      toast(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <button type="button" className={className} disabled={busy} onClick={() => void run()}>
+      {busy ? "Preparing…" : ready ? "Download Report" : "Report PDF"}
+    </button>
+  );
+}
 
 // ------------------------------------------------------------ photos on a visit
 export function PhotoStrip({ visitId, canUpload, canDelete, onChanged }: { visitId: number; canUpload: boolean; canDelete: boolean; onChanged?: () => void }) {
@@ -457,7 +511,10 @@ export function QueueView({ title, kind, category }: { title: string; kind: Excl
                           <button type="button" className="row-action-btn" onClick={() => void act(() => updateVisits([v.id], { status: "Pending" }), `Marked pending: ${v.visitId}`)}>Mark Pending</button>
                         ) : null}
                         {kind === "control" ? (
-                          <button type="button" className="row-action-btn" onClick={() => setViewing(v)}>Photos ({v.photos})</button>
+                          <>
+                            <button type="button" className="row-action-btn" onClick={() => setViewing(v)}>Photos &amp; Notes ({v.photos})</button>
+                            <ReportButton visit={v} />
+                          </>
                         ) : null}
                       </div>
                     ) : <span className="table-meta">—</span>}
@@ -489,8 +546,13 @@ export function QueueView({ title, kind, category }: { title: string; kind: Excl
       ) : null}
 
       {viewing ? (
-        <Modal title={`Photos ${viewing.visitId}`} subtitle={`${viewing.serial} — ${viewing.machine}`} wide onClose={() => setViewing(null)}>
+        <Modal title={`Photos & Notes ${viewing.visitId}`} subtitle={`${viewing.serial} — ${viewing.machine}`} wide onClose={() => setViewing(null)}>
+          <VisitNotes notes={viewing.notes} />
           <PhotoStrip visitId={viewing.id} canUpload={false} canDelete={can(account.role, "delete_records")} onChanged={() => void qc.invalidateQueries({ queryKey: ["visits"] })} />
+          <div className="tw-modal-actions">
+            <button type="button" className="btn btn-secondary" onClick={() => setViewing(null)}>Close</button>
+            <ReportButton visit={viewing} className="btn btn-primary" />
+          </div>
         </Modal>
       ) : null}
 

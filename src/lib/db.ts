@@ -204,24 +204,24 @@ export async function deleteMachine(id: number) {
 
 // ---------------------------------------------------------------- visits
 const VISIT_SELECT =
-  "id, category, visit_type, visit_date, inspector, status, verification_code, confirmed_at, verified_at, follow_up_comment, created_by_name, machine_id, machines!inner(serial, name), clients!inner(name), locations!inner(name, main_area), visit_photos(count)";
+  "id, category, visit_type, visit_date, inspector, status, verification_code, confirmed_at, verified_at, follow_up_comment, notes, created_by_name, machine_id, machines!inner(serial, name), clients!inner(name), locations!inner(name, main_area), visit_photos(count)";
 
 type RawVisit = {
   id: number; category: VisitCategory; visit_type: string; visit_date: string; inspector: string; status: string;
-  verification_code: string; confirmed_at: string | null; verified_at: string | null; follow_up_comment: string; created_by_name: string;
+  verification_code: string; confirmed_at: string | null; verified_at: string | null; follow_up_comment: string; notes: string; created_by_name: string;
   machine_id: number; machines: { serial: string; name: string }; clients: { name: string }; locations: { name: string; main_area: string };
   visit_photos: { count: number }[];
 };
 
 export type VisitRow = {
   id: number; visitId: string; category: VisitCategory; visitType: string; date: string; inspector: string; status: string; code: string;
-  confirmedAt: string | null; verifiedAt: string | null; comment: string; user: string; machineId: number; serial: string; machine: string;
+  confirmedAt: string | null; verifiedAt: string | null; comment: string; notes: string; user: string; machineId: number; serial: string; machine: string;
   client: string; location: string; mainArea: string; photos: number;
 };
 
 const toVisit = (v: RawVisit): VisitRow => ({
   id: v.id, visitId: `V-${v.id}`, category: v.category, visitType: v.visit_type, date: v.visit_date, inspector: v.inspector, status: v.status,
-  code: v.verification_code, confirmedAt: v.confirmed_at, verifiedAt: v.verified_at, comment: v.follow_up_comment, user: v.created_by_name,
+  code: v.verification_code, confirmedAt: v.confirmed_at, verifiedAt: v.verified_at, comment: v.follow_up_comment, notes: v.notes, user: v.created_by_name,
   machineId: v.machine_id, serial: v.machines.serial, machine: v.machines.name, client: v.clients.name, location: v.locations.name,
   mainArea: v.locations.main_area, photos: v.visit_photos[0]?.count ?? 0,
 });
@@ -283,7 +283,7 @@ export async function createVisits(input: NewVisitInput): Promise<number[]> {
   return (data ?? []).map((r) => r.id).sort((x, y) => x - y);
 }
 
-export type VisitPatch = { status?: string; confirmed?: boolean; verified?: boolean; comment?: string };
+export type VisitPatch = { status?: string; confirmed?: boolean; verified?: boolean; comment?: string; notes?: string };
 
 export async function updateVisits(ids: number[], patch: VisitPatch) {
   const now = new Date().toISOString();
@@ -292,6 +292,7 @@ export async function updateVisits(ids: number[], patch: VisitPatch) {
     ...(patch.confirmed ? { status: "Completed", confirmed_at: now } : {}),
     ...(patch.verified ? { verified_at: now } : {}),
     ...(patch.comment !== undefined ? { follow_up_comment: patch.comment } : {}),
+    ...(patch.notes !== undefined ? { notes: patch.notes } : {}),
   };
   const { error } = await supabase.from("visits").update(row).in("id", ids);
   fail(error);

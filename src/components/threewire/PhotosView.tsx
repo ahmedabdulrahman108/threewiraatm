@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { listPhotoVisits } from "@/lib/db";
 import { can } from "@/lib/permissions";
 import { Pagination, useAccount, useDebounced } from "./ui";
-import { PhotoStrip } from "./VisitViews";
+import { PhotoStrip, ReportButton, VisitNotes } from "./VisitViews";
 
 export function PhotosView() {
   const account = useAccount();
@@ -52,7 +52,9 @@ export function PhotosView() {
                   </div>
                   <span className="mono-code">{v.visitId}</span>
                 </div>
+                <VisitNotes notes={v.notes} />
                 <PhotoStrip visitId={v.id} canUpload={can(account.role, "upload_photos")} canDelete={can(account.role, "delete_records")} />
+                {can(account.role, "update_visits") ? <div className="btn-row" style={{ marginTop: 10 }}><ReportButton visit={v} /></div> : null}
               </article>
             ))}
           </div>

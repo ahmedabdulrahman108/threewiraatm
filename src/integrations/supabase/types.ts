@@ -269,6 +269,7 @@ export type Database = {
           inspector: string
           location_id: number
           machine_id: number
+          notes: string
           status: string
           verification_code: string
           verified_at: string | null
@@ -288,6 +289,7 @@ export type Database = {
           inspector?: string
           location_id: number
           machine_id: number
+          notes?: string
           status?: string
           verification_code?: string
           verified_at?: string | null
@@ -306,6 +308,7 @@ export type Database = {
           inspector?: string
           location_id?: number
           machine_id?: number
+          notes?: string
           status?: string
           verification_code?: string
           verified_at?: string | null

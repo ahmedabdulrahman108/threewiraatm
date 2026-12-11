@@ -6,6 +6,7 @@ import { categoryLabel } from "@/lib/nav";
 import { can } from "@/lib/permissions";
 import { filledSlots, KIND_LABEL, PHOTO_KINDS, PHOTO_SLOTS, PHOTOS_PER_VISIT, photosComplete, type PhotoKind } from "@/lib/photos";
 import { errorText, Modal, statusBadge, useAccount, useToast } from "./ui";
+import { NOTES_MAX, ReportButton } from "./VisitViews";
 
 type Pick = { file: File; url: string };
 const key = (kind: PhotoKind, slot: number) => `${kind}-${slot}`;
@@ -23,6 +24,7 @@ export function VisitPhotosView({ visitId }: { visitId: number }) {
   const photos = useQuery({ queryKey: ["visit-photos", visitId], queryFn: () => visitPhotos(visitId), enabled: canUpload });
   const [picks, setPicks] = useState<Record<string, Pick>>({});
   const [busy, setBusy] = useState(false);
+  const [draft, setDraft] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const picksRef = useRef(picks);
   picksRef.current = picks;
@@ -56,6 +58,8 @@ export function VisitPhotosView({ visitId }: { visitId: number }) {
   const savedAt = (kind: PhotoKind, slot: number) => saved.find((p) => p.kind === kind && p.slot === slot);
   const pending = Object.keys(picks).length;
   const done = filledSlots(saved);
+  const notes = draft ?? v.notes;
+  const notesChanged = notes.trim() !== v.notes;
 
   const choose = (kind: PhotoKind, slot: number, file: File | undefined) => {
     if (!file) return;
@@ -85,9 +89,18 @@ export function VisitPhotosView({ visitId }: { visitId: number }) {
   };
 
   const save = async () => {
-    if (pending === 0) return toast("Choose at least one photo first");
+    if (pending === 0 && !notesChanged) return toast("Choose a photo or write a note first");
     setBusy(true);
     try {
+      if (notesChanged) {
+        await updateVisits([visitId], { notes: notes.trim() });
+        setDraft(null);
+        if (pending === 0) {
+          await qc.invalidateQueries();
+          toast(`Saved the notes for ${v.visitId}`);
+          return;
+        }
+      }
       for (const kind of PHOTO_KINDS) {
         for (const slot of PHOTO_SLOTS) {
           const pick = picks[key(kind, slot)];
@@ -170,11 +183,18 @@ export function VisitPhotosView({ visitId }: { visitId: number }) {
           </div>
         ))}
 
+        <div className="field" style={{ marginBottom: 16 }}>
+          <label className="field-label" htmlFor="visitNotes">Visit Notes</label>
+          <textarea id="visitNotes" className="control tw-textarea" dir="auto" maxLength={NOTES_MAX} disabled={busy} placeholder="Anything noticed during the visit or the upload. The team leader and the bank read these notes." value={notes} onChange={(e) => setDraft(e.target.value)} />
+          <span className="table-meta">Saved with the photos and printed in the visit report.</span>
+        </div>
+
         <div className="form-footer">
           <span className="table-meta">The visit moves to Control Visits - {categoryLabel(v.category)} once all {PHOTOS_PER_VISIT} photos are saved. The bank reviews them from there.</span>
           <div className="btn-row">
             <Link to="/app/$page" params={{ page: `create-${v.category}` }} className="btn btn-secondary" style={{ textDecoration: "none" }}>Back</Link>
-            <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void save()}>{busy ? "Saving…" : pending ? `Save Photos (${pending})` : "Save Photos"}</button>
+            {photosComplete(saved) ? <ReportButton visit={v} className="btn btn-secondary" /> : null}
+            <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void save()}>{busy ? "Saving…" : pending ? `Save Photos (${pending})` : notesChanged ? "Save Notes" : "Save Photos"}</button>
           </div>
         </div>
       </section>
