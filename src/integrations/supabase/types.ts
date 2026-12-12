@@ -222,6 +222,7 @@ export type Database = {
           created_at: string
           id: string
           kind: string
+          note: string
           slot: number | null
           storage_path: string
           uploaded_by: string | null
@@ -232,6 +233,7 @@ export type Database = {
           created_at?: string
           id?: string
           kind?: string
+          note?: string
           slot?: number | null
           storage_path: string
           uploaded_by?: string | null
@@ -241,6 +243,7 @@ export type Database = {
           created_at?: string
           id?: string
           kind?: string
+          note?: string
           slot?: number | null
           storage_path?: string
           uploaded_by?: string | null

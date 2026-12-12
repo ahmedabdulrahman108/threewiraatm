@@ -19,19 +19,18 @@ const today = () => {
 };
 
 // ------------------------------------------------------------ notes and report of a visit
-export const NOTES_MAX = 2000;
-
-/** What the person doing the visit wrote during it. The team leader and the bank read it here. */
+/** Notes written on the visit itself, before each note moved onto its own photo. Hidden when there are none. */
 export function VisitNotes({ notes }: { notes: string }) {
+  if (!notes.trim()) return null;
   return (
     <div className="visit-notes">
-      <p className="field-label" style={{ marginBottom: 4 }}>Visit notes</p>
-      {notes.trim() ? <p className="visit-notes-text" dir="auto">{notes}</p> : <p className="table-meta" style={{ margin: 0 }}>No notes were written for this visit.</p>}
+      <p className="field-label" style={{ marginBottom: 4 }}>General notes</p>
+      <p className="visit-notes-text" dir="auto">{notes}</p>
     </div>
   );
 }
 
-/** Builds the PDF report of one visit (details, notes, before and after photos) and downloads it. */
+/** Builds the PDF report of one visit (its details, then each note with its photo) and downloads it. */
 export function ReportButton({ visit, className = "row-action-btn" }: { visit: VisitRow; className?: string }) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
@@ -107,6 +106,7 @@ export function PhotoStrip({ visitId, canUpload, canDelete, onChanged }: { visit
                       <img src={p.url} alt={`${KIND_LABEL[kind]} photo ${p.slot ?? i + 1}`} loading="lazy" />
                     </button>
                     {canDelete ? <button type="button" className="photo-remove" aria-label={`Delete ${kind} photo ${p.slot ?? i + 1}`} onClick={() => void remove(p)}>×</button> : null}
+                    {p.note.trim() ? <p className="photo-note" dir="auto">{p.note}</p> : null}
                   </div>
                 ))}
               </div>
@@ -120,6 +120,7 @@ export function PhotoStrip({ visitId, canUpload, canDelete, onChanged }: { visit
       {open ? (
         <Modal title={`${KIND_LABEL[open.kind]} Photo`} wide onClose={() => setOpen(null)}>
           <img className="lightbox-img" src={open.url} alt="Visit photo enlarged" />
+          {open.note.trim() ? <p className="visit-notes-text" dir="auto" style={{ marginTop: 10 }}>{open.note}</p> : null}
         </Modal>
       ) : null}
     </div>

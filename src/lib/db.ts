@@ -333,12 +333,12 @@ export async function monthlyVisits(year: number): Promise<number[]> {
 
 // ---------------------------------------------------------------- photos
 const BUCKET = "visit-photos";
-export type Photo = { id: string; path: string; url: string; kind: PhotoKind; slot: number | null };
-type PhotoRecord = { id: string; storage_path: string; kind: string; slot: number | null };
+export type Photo = { id: string; path: string; url: string; kind: PhotoKind; slot: number | null; note: string };
+type PhotoRecord = { id: string; storage_path: string; kind: string; slot: number | null; note: string };
 export type PhotoVisit = VisitRow & { photoList: Photo[] };
 
 export async function visitPhotos(visitId: number): Promise<Photo[]> {
-  const { data, error } = await supabase.from("visit_photos").select("id, storage_path, kind, slot").eq("visit_id", visitId).order("kind", { ascending: false }).order("slot").order("created_at");
+  const { data, error } = await supabase.from("visit_photos").select("id, storage_path, kind, slot, note").eq("visit_id", visitId).order("kind", { ascending: false }).order("slot").order("created_at");
   fail(error);
   return signPhotos(data ?? []);
 }
@@ -349,7 +349,7 @@ async function signPhotos(rows: PhotoRecord[]): Promise<Photo[]> {
   fail(error);
   const urls = new Map((data ?? []).map((d) => [d.path ?? "", d.signedUrl]));
   return rows
-    .map((r): Photo => ({ id: r.id, path: r.storage_path, url: urls.get(r.storage_path) ?? "", kind: r.kind === "before" ? "before" : "after", slot: r.slot }))
+    .map((r): Photo => ({ id: r.id, path: r.storage_path, url: urls.get(r.storage_path) ?? "", kind: r.kind === "before" ? "before" : "after", slot: r.slot, note: r.note }))
     .filter((p) => p.url);
 }
 
@@ -358,7 +358,7 @@ export async function listPhotoVisits(page: number, serial: string, onlyWithPhot
   const size = 9;
   const from = (page - 1) * size;
   const select = VISIT_SELECT.replace("visit_photos(count)", "visit_photos(count)") +
-    (onlyWithPhotos ? ", photo_rows:visit_photos!inner(id, storage_path, kind, slot)" : ", photo_rows:visit_photos(id, storage_path, kind, slot)");
+    (onlyWithPhotos ? ", photo_rows:visit_photos!inner(id, storage_path, kind, slot, note)" : ", photo_rows:visit_photos(id, storage_path, kind, slot, note)");
   let q = supabase.from("visits").select(select, { count: "exact" }).eq("status", "Completed");
   if (serial.trim()) q = q.ilike("machines.serial", like(serial));
   const { data, error, count } = await q.order("confirmed_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).range(from, from + size - 1);
@@ -374,18 +374,24 @@ export async function listPhotoVisits(page: number, serial: string, onlyWithPhot
   return { rows, total: count ?? 0, size };
 }
 
-export async function uploadVisitPhoto(visitId: number, file: File, userId: string, kind: PhotoKind, slot: number) {
+export async function uploadVisitPhoto(visitId: number, file: File, userId: string, kind: PhotoKind, slot: number | null, note = "") {
   if (!file.type.startsWith("image/")) throw new Error("Only image files can be uploaded.");
   if (file.size > 10 * 1024 * 1024) throw new Error("Each photo must be under 10 MB.");
   const ext = (file.name.split(".").pop() ?? "jpg").toLowerCase().replace(/[^a-z0-9]/g, "") || "jpg";
   const path = `${visitId}/${crypto.randomUUID()}.${ext}`;
   const up = await supabase.storage.from(BUCKET).upload(path, file, { contentType: file.type });
   fail(up.error);
-  const { error } = await supabase.from("visit_photos").insert({ visit_id: visitId, storage_path: path, uploaded_by: userId, kind, slot });
+  const { error } = await supabase.from("visit_photos").insert({ visit_id: visitId, storage_path: path, uploaded_by: userId, kind, slot, note: note.trim() });
   if (error) {
     await supabase.storage.from(BUCKET).remove([path]);
     throw new Error(error.code === "23505" ? "This photo position was already filled. Reload the page to see it." : error.message);
   }
+}
+
+/** Changes the note written on a saved photo. */
+export async function savePhotoNote(photoId: string, note: string) {
+  const { error } = await supabase.from("visit_photos").update({ note: note.trim() }).eq("id", photoId);
+  fail(error);
 }
 
 export async function deleteVisitPhoto(photo: Photo) {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fitInside, photosByPosition, reportFileName } from "@/lib/visit-report";
+import { fitInside, notedPhotos, reportFileName } from "@/lib/visit-report";
 
 describe("visit report", () => {
   it("fits a photo inside its box without stretching it", () => {
@@ -12,14 +12,16 @@ describe("visit report", () => {
     expect(fitInside(0, 0, 90, 58)).toEqual({ w: 0, h: 0 });
   });
 
-  it("puts each photo at its own position and leaves missing ones empty", () => {
+  it("prints one after photo per note and leaves out before photos and photos without a note", () => {
     const photos = [
-      { kind: "before" as const, slot: 3, id: "b3" },
-      { kind: "after" as const, slot: 1, id: "a1" },
-      { kind: "before" as const, slot: 1, id: "b1" },
+      { kind: "after" as const, slot: 3, note: "Screen cracked", id: "a3" },
+      { kind: "before" as const, slot: 1, note: "Dusty", id: "b1" },
+      { kind: "after" as const, slot: 1, note: "Keypad replaced", id: "a1" },
+      { kind: "after" as const, slot: 2, note: "   ", id: "a2" },
+      { kind: "after" as const, slot: 4, note: "", id: "a4" },
     ];
-    expect(photosByPosition(photos, "before").map((p) => p?.id ?? null)).toEqual(["b1", null, "b3", null]);
-    expect(photosByPosition(photos, "after").map((p) => p?.id ?? null)).toEqual(["a1", null, null, null]);
+    expect(notedPhotos(photos).map((p) => p.id)).toEqual(["a1", "a3"]);
+    expect(notedPhotos(photos.filter((p) => p.kind === "before"))).toEqual([]);
   });
 
   it("names the file after the visit and the machine", () => {

@@ -1,7 +1,7 @@
-// The PDF report of one visit: its details, the notes written during it, and the before/after photos.
+// The PDF report of one visit: the machine and visit details, then each note with its photo.
 import logo from "@/assets/threewire-logo.png.asset.json";
 import type { Photo, VisitRow } from "@/lib/db";
-import { KIND_LABEL, PHOTO_KINDS, PHOTO_SLOTS, type PhotoKind } from "@/lib/photos";
+import type { PhotoKind } from "@/lib/photos";
 
 /** Largest size that fits a w×h picture inside a box without stretching it. */
 export function fitInside(w: number, h: number, boxW: number, boxH: number): { w: number; h: number } {
@@ -10,13 +10,13 @@ export function fitInside(w: number, h: number, boxW: number, boxH: number): { w
   return { w: w * scale, h: h * scale };
 }
 
-type Positioned = { kind: PhotoKind; slot: number | null };
+type Noted = { kind: PhotoKind; slot: number | null; note: string };
 
-/** The photo shown at each of the four positions; older photos without a position fill the free ones. */
-export function photosByPosition<T extends Positioned>(photos: readonly T[], kind: PhotoKind): (T | null)[] {
-  const group = photos.filter((p) => p.kind === kind);
-  const loose = group.filter((p) => p.slot === null || !PHOTO_SLOTS.includes(p.slot));
-  return PHOTO_SLOTS.map((slot) => group.find((p) => p.slot === slot) ?? loose.shift() ?? null);
+/** The report prints one photo per note: the after photos that carry a note, in their order on the visit. */
+export function notedPhotos<T extends Noted>(photos: readonly T[]): T[] {
+  return photos
+    .filter((p) => p.kind === "after" && p.note.trim() !== "")
+    .sort((x, y) => (x.slot ?? Number.MAX_SAFE_INTEGER) - (y.slot ?? Number.MAX_SAFE_INTEGER));
 }
 
 export const reportFileName = (v: { visitId: string; serial: string }) =>
@@ -87,12 +87,10 @@ async function detailsBlock(v: VisitRow): Promise<HTMLElement> {
   block.appendChild(head);
 
   const rows: [string, string][] = [
-    ["Visit Type", v.visitType || v.category], ["Visit Date", v.date],
-    ["Client", v.client], ["Governorate", v.location],
+    ["Client", v.client], ["Visit Date", v.date],
     ["Machine Serial", v.serial], ["Machine Name", v.machine],
-    ["Inspector", v.inspector || "—"], ["Created By", v.user || "—"],
-    ["Status", v.status], ["Verification Code", v.code],
-    ["Confirmed", stamp(v.confirmedAt)], ["Reviewed", stamp(v.verifiedAt)],
+    ["Governorate", v.location], ["Verification Code", v.code],
+    ["Reviewed", stamp(v.verifiedAt)],
   ];
   const grid = el("div", "display:grid;grid-template-columns:1fr 1fr;gap:0 24px;margin-bottom:18px;");
   for (const [label, value] of rows) {
@@ -104,16 +102,35 @@ async function detailsBlock(v: VisitRow): Promise<HTMLElement> {
   }
   block.appendChild(grid);
 
-  block.appendChild(el("div", "font-size:16px;font-weight:700;margin-bottom:8px;", "Visit Notes"));
+  // Notes written on the visit itself, before notes moved onto the photos.
   const notes = v.notes.trim();
-  const box = el(
-    "div",
-    `padding:12px 14px;border:1px solid #e2e8f0;border-radius:8px;background:#f8fafc;white-space:pre-wrap;line-height:1.6;${notes ? "" : "color:#64748b;"}`,
-    notes || "No notes were written for this visit.",
-  );
-  box.dir = "auto";
-  block.appendChild(box);
+  if (notes) {
+    block.appendChild(el("div", "font-size:16px;font-weight:700;margin-bottom:8px;", "General Notes"));
+    const box = el("div", "padding:12px 14px;border:1px solid #e2e8f0;border-radius:8px;background:#f8fafc;white-space:pre-wrap;line-height:1.6;", notes);
+    box.dir = "auto";
+    block.appendChild(box);
+  }
   return block;
+}
+
+/** One note with its photo, as a DOM card. */
+async function noteCard(index: number, note: string, url: string): Promise<HTMLElement> {
+  const card = el("div", 'width:440px;background:#fff;color:#0f172a;border:1px solid #cbd5e1;border-radius:8px;overflow:hidden;font-family:"Plus Jakarta Sans",Arial,sans-serif;font-size:15px;');
+  const frame = el("div", "height:300px;background:#f8fafc;display:flex;align-items:center;justify-content:center;color:#64748b;font-size:13px;");
+  const photo = await photoData(url);
+  if (photo) {
+    const img = await loadImage(photo.data);
+    img.style.cssText = "max-width:100%;max-height:100%;display:block;";
+    frame.appendChild(img);
+  } else {
+    frame.textContent = "Photo could not be loaded";
+  }
+  const body = el("div", "padding:10px 12px 12px;");
+  const text = el("div", "white-space:pre-wrap;line-height:1.6;overflow-wrap:anywhere;", note);
+  text.dir = "auto";
+  body.append(el("div", "font-size:12px;font-weight:700;color:#64748b;margin-bottom:4px;", `Note ${index}`), text);
+  card.append(frame, body);
+  return card;
 }
 
 export async function buildVisitReport(v: VisitRow, photos: readonly Photo[]): Promise<Blob> {
@@ -139,39 +156,44 @@ export async function buildVisitReport(v: VisitRow, photos: readonly Photo[]): P
 
   const gap = 6;
   const cellW = (width - gap) / 2;
-  const cellH = 58;
-  const caption = 6;
-  const groupH = 9 + 2 * (cellH + caption) + gap;
-  for (const kind of PHOTO_KINDS) {
-    if (y + groupH > bottom) {
-      pdf.addPage();
-      y = margin;
-    }
-    pdf.setFont("helvetica", "bold");
-    pdf.setFontSize(12);
-    pdf.setTextColor(15, 23, 42);
-    pdf.text(`${KIND_LABEL[kind]} Photos`, margin, y + 5);
-    const placed = photosByPosition(photos, kind);
-    const loaded = await Promise.all(placed.map((p) => (p ? photoData(p.url) : null)));
-    PHOTO_SLOTS.forEach((slot, i) => {
-      const x = margin + (i % 2) * (cellW + gap);
-      const top = y + 9 + Math.floor(i / 2) * (cellH + caption + gap / 2);
-      pdf.setDrawColor(203, 213, 225);
-      pdf.setFillColor(248, 250, 252);
-      pdf.rect(x, top, cellW, cellH, "FD");
-      const photo = loaded[i];
-      pdf.setFont("helvetica", "normal");
-      pdf.setFontSize(9);
-      pdf.setTextColor(100, 116, 139);
-      if (photo) {
-        const fit = fitInside(photo.w, photo.h, cellW - 1, cellH - 1);
-        pdf.addImage(photo.data, "JPEG", x + (cellW - fit.w) / 2, top + (cellH - fit.h) / 2, fit.w, fit.h);
-      } else {
-        pdf.text(placed[i] ? "Photo could not be loaded" : "No photo", x + cellW / 2, top + cellH / 2, { align: "center" });
+  const noted = notedPhotos(photos);
+  pdf.setFont("helvetica", "bold");
+  pdf.setFontSize(12);
+  pdf.setTextColor(15, 23, 42);
+  pdf.text(`Notes & Photos (${noted.length})`, margin, y + 5);
+  y += 9;
+  if (noted.length === 0) {
+    pdf.setFont("helvetica", "normal");
+    pdf.setFontSize(10);
+    pdf.setTextColor(100, 116, 139);
+    pdf.text("No notes were written for this visit.", margin, y + 4);
+  }
+
+  const cardHost = el("div", "position:fixed;left:-20000px;top:0;width:440px;background:#fff;");
+  document.body.appendChild(cardHost);
+  try {
+    for (let i = 0; i < noted.length; i += 2) {
+      const row: { data: string; h: number }[] = [];
+      for (const [offset, p] of noted.slice(i, i + 2).entries()) {
+        const card = await noteCard(i + offset + 1, p.note.trim(), p.url);
+        cardHost.replaceChildren(card);
+        const canvas = await html2canvas(card, { scale: 2, backgroundColor: "#ffffff" });
+        const size = fitInside(canvas.width, canvas.height, cellW, bottom - margin);
+        row.push({ data: canvas.toDataURL("image/jpeg", 0.9), h: size.h });
       }
-      pdf.text(`${KIND_LABEL[kind]} ${slot}`, x, top + cellH + 4);
-    });
-    y += groupH + 4;
+      const rowH = Math.max(...row.map((c) => c.h));
+      if (y + rowH > bottom) {
+        pdf.addPage();
+        y = margin;
+      }
+      row.forEach((c, col) => {
+        const scale = c.h > 0 ? Math.min(1, (bottom - margin) / c.h) : 1;
+        pdf.addImage(c.data, "JPEG", margin + col * (cellW + gap), y, cellW * scale, c.h * scale);
+      });
+      y += rowH + gap;
+    }
+  } finally {
+    cardHost.remove();
   }
   return pdf.output("blob");
 }

@@ -7,3 +7,4 @@
 - [ ] Visit photos: upload on visits + photo review page for the Bank role
 - [ ] Reports from real data with PDF and Excel export
 - [ ] Email notifications (not started; waits on the owner asking for it)
+- [ ] Visit report: drop visit type, inspector, created by, status, confirmed and before photos; after photos are added one per note (no fixed count)

@@ -125,3 +125,12 @@ a.nav-link, a.nav-sublink { text-decoration: none; }
 /* Notes written during a visit */
 .visit-notes { margin-bottom: 12px; padding: 10px 12px; border: 1px solid var(--border-color); border-radius: var(--radius-md); background: var(--bg-surface); }
 .visit-notes-text { margin: 0; font-size: 13.5px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* One note with its after photo */
+.photo-note { margin: 4px 0 0; font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.note-entries { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
+.note-entry { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 10px; padding: 10px; border: 1px solid var(--border-color); border-radius: var(--radius-md); background: var(--bg-surface); }
+.note-entry-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.note-entry-text textarea { flex: 1; min-height: 84px; resize: vertical; }
+@media (max-width: 900px) { .note-entries { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 480px) { .note-entry { grid-template-columns: minmax(0, 1fr); } }
